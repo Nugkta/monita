@@ -26,6 +26,14 @@ export interface DesktopRecord {
   errorAt: number | null;
   /** Remote Control session ids the desktop recorded for this task. Ids only. */
   bridgeSessionIds?: string[];
+  /**
+   * SSH tasks run their Claude Code process on another machine, so they have no
+   * entry in the local `sessions/` registry. The desktop keeps its own attachment
+   * to that process in `sshReattach`: while the attachment is current ("adoptable"
+   * and naming the task's current remote process) its `midTurn` flag says whether a
+   * turn is in progress. Null when there is no such current attachment.
+   */
+  sshTurn?: 'running' | 'idle' | null;
 }
 
 /** A Claude Code process registered in `<config>/sessions/<pid>.json`. */
@@ -66,6 +74,19 @@ function recordFiles(root: string): string[] {
 }
 
 const remoteSessionId = /^(?:cse|session)_[A-Za-z0-9_-]{1,128}$/;
+/** Only the attachment's state, process identity and turn flag are read. */
+function sshTurn(raw: Record<string, unknown>): 'running' | 'idle' | null {
+  const reattach = raw.sshReattach;
+  if (!raw.sshConfig || typeof raw.sshConfig !== 'object') return null;
+  if (!reattach || typeof reattach !== 'object' || Array.isArray(reattach)) return null;
+  const { state, processId, midTurn } = reattach as Record<string, unknown>;
+  const current = raw.sshRemoteProcessId;
+  if (state !== 'adoptable' || typeof midTurn !== 'boolean') return null;
+  if (typeof processId !== 'string' || !processId || processId.length > 128 || processId !== current)
+    return null;
+  return midTurn ? 'running' : 'idle';
+}
+
 function bridgeIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const ids = new Set<string>();
@@ -143,6 +164,7 @@ function parseRecord(file: string): DesktopRecord | null {
       lineageDetached: raw.lineageDetached === true,
       errorAt: raw.error !== undefined && raw.error !== null ? time(raw.errorAt) : null,
       bridgeSessionIds: bridgeIds(raw.bridgeSessionIds),
+      sshTurn: sshTurn(raw),
     };
     return record;
   }

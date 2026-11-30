@@ -168,6 +168,63 @@ test('an SSH task with no local runtime entry still reports each finished turn f
   assert.ok(!JSON.stringify(o.sessions()).includes('synthetic-host'));
 });
 
+const sshAttached = (extra: Record<string, unknown> = {}) => ({
+  sshConfig: { sshHost: 'synthetic-host' }, sshRemoteProcessId: 'remote-process-1',
+  sshReattach: { v: 1, state: 'adoptable', processId: 'remote-process-1', midTurn: true,
+    hostKey: 'ssh:synthetic-host:22', hookSig: 'PRIVATE_BODY', ...extra },
+});
+
+test('an SSH task the desktop is attached to is running mid-turn and in Review after it', async t => {
+  const o = await observer(t);
+  o.f.record(A, { ...sshAttached(), completedTurns: 3 });
+  await o.provider.start(o.callbacks);
+  assert.equal(o.sessions()[0].status, 'running');
+  assert.equal(o.sessions()[0].evidence, 'live');
+  assert.equal(o.sessions()[0].detail, 'Claude is working on the SSH host');
+  assert.equal(o.health()?.state, 'live');
+  assert.equal(toBridgeTask(o.sessions()[0], 'live')?.state, 'running');
+  // The turn ends unseen: Review, keyed by the record's own turn count.
+  o.f.record(A, { ...sshAttached({ midTurn: false }), completedTurns: 4, lastActivityAt: 9_000 });
+  await o.provider.refresh();
+  const done = toBridgeTask(o.sessions()[0], 'live')!;
+  assert.equal(done.state, 'review'); assert.equal(done.resultKey, 'result:4');
+  assert.equal(done.completionTracking, 'turn-record');
+  // Opened in Claude afterwards: Read, same turn identity.
+  o.f.record(A, { ...sshAttached({ midTurn: false }), completedTurns: 4, lastActivityAt: 9_000, lastFocusedAt: 9_500 });
+  await o.provider.refresh();
+  assert.equal(toBridgeTask(o.sessions()[0], 'live')?.state, 'read');
+  assert.equal(toBridgeTask(o.sessions()[0], 'live')?.resultKey, 'result:4');
+  assert.ok(!JSON.stringify(o.sessions()).includes('PRIVATE_BODY'));
+  assert.ok(!JSON.stringify(o.sessions()).includes('synthetic-host'));
+});
+
+test('an ended, replaced or malformed SSH attachment is not runtime evidence', async t => {
+  const o = await observer(t);
+  const cases: Record<string, unknown>[] = [
+    sshAttached({ state: 'reap_only' }),
+    sshAttached({ processId: 'remote-process-0' }),
+    sshAttached({ midTurn: 'yes' }),
+    { ...sshAttached(), sshConfig: undefined },
+    { ...sshAttached(), sshReattach: ['adoptable'] },
+  ];
+  o.f.record(A, cases[0]);
+  await o.provider.start(o.callbacks);
+  for (const extra of cases) {
+    o.f.record(A, { ...extra, lastActivityAt: 2_000 + cases.indexOf(extra) });
+    await o.provider.refresh();
+    assert.equal(o.sessions()[0].status, 'unknown', JSON.stringify(extra));
+    assert.equal(o.sessions()[0].evidence, 'unavailable');
+  }
+});
+
+test('an attached SSH task is not current while the desktop is closed', async t => {
+  const o = await observer(t, false);
+  o.f.record(A, sshAttached());
+  await o.provider.start(o.callbacks);
+  assert.equal(o.sessions()[0].status, 'unknown');
+  assert.equal(o.sessions()[0].evidence, 'unavailable');
+});
+
 test('a task with no finished turn is tracked, and an interrupted turn adds no result', async t => {
   const o = await observer(t);
   o.f.record(A, { completedTurns: 0, lastAssistantUuid: undefined });
