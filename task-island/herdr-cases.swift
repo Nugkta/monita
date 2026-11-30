@@ -21,8 +21,8 @@ struct HerdrCases {
         func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             if !condition() { throw HerdrFailure(description: message) }
         }
-        func model(_ name: String) -> LiveModel {
-            LiveModel(stateDirectory: base.appendingPathComponent(name), persist: false)
+        func model(_ name: String, persist: Bool = false) -> LiveModel {
+            LiveModel(stateDirectory: base.appendingPathComponent(name), persist: persist)
         }
         func herdr(_ state: LiveState, result: String? = nil, url: String? = nil) -> LiveTask {
             LiveTask(id: "herdr:build-box/t16", provider: "herdr", title: "build-box · Synthetic", state: state,
@@ -46,19 +46,37 @@ struct HerdrCases {
             try require(m.pendingReviewGroups.count == 1, "Herdr review must be listed in Review")
             try require(m.count(.review, provider: .herdr) == 1, "Herdr review must count under its provider")
         }
-        try run("A Herdr review cannot be marked reviewed in Monita") {
-            let m = model("unmarkable")
+        try run("A Herdr review is confirmed in Monita, once per ending") {
+            let m = model("markable")
             m.apply(snapshot([herdr(.review)]), nowMs: now)
             guard let group = m.pendingReviewGroups.first else { throw HerdrFailure(description: "missing group") }
-            try require(!m.canMarkReviewed(group), "Reviewed must be unavailable for Herdr")
+            try require(m.canMarkReviewed(group), "Reviewed must be available for a held Herdr ending")
             m.markReviewed(group)
-            try require(m.pendingReviewGroups.count == 1, "markReviewed must not clear a Herdr review")
+            try require(m.pendingReviewGroups.isEmpty, "markReviewed must clear the Herdr review")
+            m.apply(snapshot([herdr(.review)], at: now + 1), nowMs: now + 1)
+            try require(m.pendingReviewGroups.isEmpty, "A confirmed ending still listed in Review must not return")
+            m.apply(snapshot([herdr(.running)], at: now + 2), nowMs: now + 2)
+            m.apply(snapshot([herdr(.review)], at: now + 3), nowMs: now + 3)
+            try require(m.pendingReviewGroups.count == 1, "The next ending is held again")
         }
-        try run("Viewing in Herdr clears the review") {
-            let m = model("clears")
+        try run("Viewing in Herdr keeps the review until it is confirmed here") {
+            let m = model("held")
             m.apply(snapshot([herdr(.review)]), nowMs: now)
             m.apply(snapshot([herdr(.read)], at: now + 1), nowMs: now + 1)
-            try require(m.pendingReviewGroups.isEmpty, "Read in Herdr must leave Review")
+            try require(m.pendingReviewGroups.count == 1 && m.count(.review) == 1, "Read in Herdr must not leave Review")
+            m.apply(snapshot([herdr(.unknown)], at: now + 2), nowMs: now + 2)
+            m.apply(snapshot([], at: now + 3), nowMs: now + 3)
+            try require(m.count(.review) == 1, "An unknown state or a missing row must not clear it either")
+            m.markReviewed(m.pendingReviewGroups[0])
+            try require(m.pendingReviewGroups.isEmpty, "Only confirming it here clears it")
+        }
+        try run("A held Herdr ending survives a restart") {
+            let first = model("restart", persist: true)
+            first.apply(snapshot([herdr(.review)]), nowMs: now)
+            first.apply(snapshot([herdr(.read)], at: now + 1), nowMs: now + 1)
+            let second = model("restart", persist: true)
+            try require(second.ledgerError == nil && second.count(.review) == 1, "The held ending must be restored")
+            try require(second.canMarkReviewed(second.pendingReviewGroups[0]), "and stay confirmable")
         }
         try run("Herdr rows with a result key or URL are rejected") {
             let keyed = model("keyed")

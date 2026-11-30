@@ -107,7 +107,8 @@ struct AttentionEventsCases {
             let r = EventRecorder(m)
             m.apply(snapshot([task()]), nowMs: now)
             m.apply(snapshot([task(state: .error)]), nowMs: now)
-            try require(r.events.isEmpty && !m.canMarkReviewed(m.currentResult!), "Missing result identity cannot announce completion")
+            try require(r.events.isEmpty && m.currentResult?.task.completionTracking == LiveModel.heldReview,
+                        "Missing result identity cannot announce completion; the ending is only held")
             m.apply(snapshot([task(state: .error, result: "error:1")]), nowMs: now)
             m.apply(snapshot([task(state: .error, result: "error:1")]), nowMs: now)
             try require(r.events == [.completed], "A new confirmed failure emits just once")

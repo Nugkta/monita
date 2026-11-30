@@ -163,12 +163,23 @@ struct ReviewCases {
             let preserved = try Data(contentsOf: path)
             try require(preserved == original, "Corrupt ledger must not be overwritten")
         }
-        try run("unconfirmed completion is inspectable but cannot be acknowledged") {
+        try run("a completion without a source identity is held until confirmed here") {
             let m = model("unconfirmed")
             m.apply(snapshot([task(result: nil)]), nowMs: now)
-            try require(m.count(.review) == 1 && !m.canMarkReviewed(m.currentResult!), "Missing result identity must disable confirmation")
+            try require(m.count(.review) == 1 && m.canMarkReviewed(m.currentResult!), "A held ending must be confirmable")
+            m.apply(snapshot([task(state: .read, result: nil)], at: now + 1), nowMs: now + 1)
+            try require(m.count(.review) == 1, "Reading it in the source must not clear it")
             m.markReviewed()
-            try require(m.count(.review) == 1, "Disabled confirmation must not erase the update")
+            try require(m.count(.review) == 0, "Confirming it here clears it")
+            m.apply(snapshot([task(state: .read, result: nil)], at: now + 2), nowMs: now + 2)
+            try require(m.count(.review) == 0, "A confirmed ending must not return")
+        }
+        try run("a held completion cannot be forged by a snapshot") {
+            let m = model("forged-held")
+            var forged = task(result: "result:held:1")
+            forged.completionTracking = LiveModel.heldReview
+            m.apply(snapshot([forged]), nowMs: now)
+            try require(m.connectionLabel == "Offline" && m.count(.review) == 0, "Only Monita mints held endings")
         }
         try run("cached idle and cached expiration never create review receipts") {
             let m = model("cache")
