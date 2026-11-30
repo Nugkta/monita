@@ -84,9 +84,20 @@ export function sessionFromRecord(
       evidence: 'unavailable',
       attentionKey: null,
     };
+  // An SSH task's Claude Code process runs on another machine and never appears
+  // in the local registry. The desktop's current attachment to that process is its
+  // runtime evidence; without one, nothing says what the task is doing now.
+  const remote = !live && record.sshTurn ? record.sshTurn : null;
+  if (remote)
+    live = {
+      pid: 0,
+      status: remote === 'running' ? 'busy' : 'idle',
+      waitingFor: null,
+      statusUpdatedAt: null,
+    };
   // A running desktop process only proves the app is open. Historical focus and
   // completed-turn metadata cannot establish whether this particular task is
-  // currently executing (notably for SSH tasks without a local runtime entry).
+  // currently executing (notably for SSH tasks without a current attachment).
   if (!live || !['busy', 'shell', 'idle', 'waiting'].includes(live.status))
     return {
       ...base,
@@ -115,7 +126,7 @@ export function sessionFromRecord(
       awaitingInput: true,
     };
   if (live?.status === 'busy' || live?.status === 'shell')
-    return observed('running', 'Claude is working');
+    return observed('running', remote ? 'Claude is working on the SSH host' : 'Claude is working');
 
   // No active execution. The desktop has no persisted unread flag, so a focus of
   // the session after the result is the acknowledgment evidence.

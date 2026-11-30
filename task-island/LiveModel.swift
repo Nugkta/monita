@@ -72,6 +72,12 @@ private struct ReviewLedger: Codable {
     var activeObservations: [String: Double]? = nil
     /// Endings inferred from an observed change of a cached row.
     var observedPending: [ReviewItem]? = nil
+    /// Endings the source listed without a result identity (Herdr, or a source that
+    /// gave no key). The source clears these by itself once the task is viewed there;
+    /// Monita holds them in Review until they are confirmed here.
+    var heldPending: [ReviewItem]? = nil
+    /// Sessions in such an ending right now: session identity -> when it was first seen.
+    var heldEpisodes: [String: Double]? = nil
 }
 
 /// The source owns runtime/read state; this local ledger owns explicit review.
@@ -131,14 +137,18 @@ final class LiveModel: ObservableObject {
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDirectory.path)
                 if FileManager.default.fileExists(atPath: ledgerURL.path) {
                     let value = try JSONDecoder().decode(ReviewLedger.self, from: Data(contentsOf: ledgerURL))
-                    let stored = value.pending + (value.observedPending ?? [])
+                    let stored = value.pending + (value.observedPending ?? []) + (value.heldPending ?? [])
                     guard value.version == 1, stored.count <= 100_000,
                           Set(stored.map(\.id)).count == stored.count,
                           stored.allSatisfy({ Self.resultIdentity($0.task) == $0.id && Self.validTask($0.task) }),
-                          value.pending.allSatisfy({ $0.task.completionTracking != Self.observedChange }),
+                          value.pending.allSatisfy({ $0.task.completionTracking != Self.observedChange &&
+                              $0.task.completionTracking != Self.heldReview }),
                           (value.observedPending ?? []).allSatisfy({ $0.task.completionTracking == Self.observedChange }),
+                          (value.heldPending ?? []).allSatisfy({ $0.task.completionTracking == Self.heldReview }),
                           (value.activeObservations ?? [:]).count <= 100_000,
-                          (value.activeObservations ?? [:]).values.allSatisfy({ $0.isFinite && $0 > 0 })
+                          (value.activeObservations ?? [:]).values.allSatisfy({ $0.isFinite && $0 > 0 }),
+                          (value.heldEpisodes ?? [:]).count <= 100_000,
+                          (value.heldEpisodes ?? [:]).values.allSatisfy({ $0.isFinite && $0 > 0 })
                     else { throw CocoaError(.fileReadCorruptFile) }
                     ledger = value
                     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerURL.path)
@@ -158,7 +168,11 @@ final class LiveModel: ObservableObject {
     private static func sessionIdentity(_ task: LiveTask) -> String { scope([task.provider, task.id]) }
     static let turnRecord = "turn-record"
     static let observedChange = "observed-change"
+    /// An ending listed without a source identity, held until confirmed in Monita.
+    static let heldReview = "held-review"
     private static let observedKeyPrefix = "result:observed-end:"
+    private static let heldResultPrefix = "result:held:"
+    private static let heldErrorPrefix = "error:held:"
     private static func resultIdentity(_ task: LiveTask) -> String? {
         // Cached activity has no source completion/read receipt. The only identity
         // a cached row can carry is one minted here from an observed state change.
@@ -177,12 +191,15 @@ final class LiveModel: ObservableObject {
         (task.completionTracking == nil ||
             (task.completionTracking == turnRecord && task.provider == "claude" && task.observationSource == nil) ||
             (task.completionTracking == observedChange && task.provider == "claude" && task.observationSource == "claude-cache" &&
-                task.state == .idle && (task.resultKey?.hasPrefix(observedKeyPrefix) ?? false))) &&
+                task.state == .idle && (task.resultKey?.hasPrefix(observedKeyPrefix) ?? false)) ||
+            (task.completionTracking == heldReview && task.observationSource == nil && [.review, .error].contains(task.state) &&
+                (task.resultKey?.hasPrefix(task.state == .error ? heldErrorPrefix : heldResultPrefix) ?? false))) &&
         (task.observationSource == nil || (task.observationSource == "claude-cache" && task.provider == "claude" &&
             [.running, .input, .idle, .error, .unknown].contains(task.state))) &&
-        // Herdr's unread marker is its own; Monita holds no result identity or link for it.
-        (task.provider != "herdr" || (task.resultKey == nil && task.sourceURL == nil &&
-            task.completionTracking == nil && task.observationSource == nil))
+        // Herdr's unread marker is its own and it has no link; the only result identity
+        // a Herdr task carries is one Monita minted to hold an ending until confirmed.
+        (task.provider != "herdr" || (task.sourceURL == nil && task.observationSource == nil &&
+            (task.completionTracking == heldReview || (task.resultKey == nil && task.completionTracking == nil))))
     }
     /// Herdr desktop has no link scheme: Open brings the app forward without a URL.
     static func canOpen(_ task: LiveTask) -> Bool {
@@ -384,8 +401,9 @@ final class LiveModel: ObservableObject {
               snapshot.providers.allSatisfy({ ["codex", "claude", "herdr"].contains($0.id) &&
                   ["connecting", "live", "degraded", "offline"].contains($0.health) }),
               snapshot.tasks.allSatisfy(Self.validTask),
-              // Inferred endings are minted from this app's own observations only.
-              snapshot.tasks.allSatisfy({ $0.completionTracking != Self.observedChange }),
+              // Inferred and held endings are minted from this app's own observations only.
+              snapshot.tasks.allSatisfy({ $0.completionTracking != Self.observedChange &&
+                  $0.completionTracking != Self.heldReview }),
               Set(snapshot.tasks.map { Self.sessionIdentity($0) }).count == snapshot.tasks.count
         else { disconnected(); return }
         if let previous = lastGeneratedAt, snapshot.generatedAt < previous { return }
@@ -409,6 +427,9 @@ final class LiveModel: ObservableObject {
             // the last finished turn even when nothing says what the task is doing.
             let tracked = task.completionTracking == Self.turnRecord
             let state = displayState(task)
+            // A definite state outside Review ends a held episode; its held result
+            // stays queued until it is confirmed. Unknown never ends one.
+            if [.running, .input, .read, .idle].contains(state) { ledger.heldEpisodes?.removeValue(forKey: sessionID) }
             guard state != .unknown || tracked else { continue }
             let firstMeaningfulObservation = tracked
                 ? !(ledger.trackedSessions ?? []).contains(sessionID)
@@ -424,7 +445,13 @@ final class LiveModel: ObservableObject {
                 // turn first real snapshots into a spurious completion backlog.
                 ledger.seenSessions.insert(sessionID)
             }
-            guard tracked || [.review, .read, .error].contains(state), let resultID = Self.resultIdentity(task) else { continue }
+            guard tracked || [.review, .read, .error].contains(state) else { continue }
+            guard let resultID = Self.resultIdentity(task) else {
+                // Without a source identity the source would clear this ending by
+                // itself; hold it in Review until it is confirmed here instead.
+                if [.review, .error].contains(state) { holdEnding(task, state: state, sessionID: sessionID, at: snapshot.generatedAt) }
+                continue
+            }
             let unseenResult = !ledger.knownResults.contains(resultID)
             ledger.knownResults.insert(resultID)
             let shouldQueue = state == .review || state == .error ||
@@ -445,6 +472,13 @@ final class LiveModel: ObservableObject {
             active = active.filter { $0.value >= cutoff }
             ledger.activeObservations = active.isEmpty ? nil : active
         }
+        if var episodes = ledger.heldEpisodes {
+            // An episode is open only while its task is listed; a long-gone one is forgotten.
+            let listed = Set(tasks.map { Self.sessionIdentity($0) })
+            let cutoff = nowMs - 30 * 86_400_000
+            episodes = episodes.filter { listed.contains($0.key) || $0.value >= cutoff }
+            ledger.heldEpisodes = episodes.isEmpty ? nil : episodes
+        }
         let saved = Self.equalLedger(previousLedger, ledger) || saveLedger()
         rebuildPending()
         guard saved, ledgerError == nil else { return }
@@ -463,9 +497,13 @@ final class LiveModel: ObservableObject {
     }
 
     private func emitAttentionEvents(previousLedger: ReviewLedger) {
-        let previousIDs = Set((previousLedger.pending + (previousLedger.observedPending ?? [])).map(\.id))
+        let previousIDs = Set((previousLedger.pending + (previousLedger.observedPending ?? []) +
+            (previousLedger.heldPending ?? [])).map(\.id))
+        // A held ending has no source identity, so it announces nothing by itself;
+        // Herdr's own state edge below is its completion.
         let newItems = storedPending.filter {
-            !previousIDs.contains($0.id) && !previousLedger.knownResults.contains($0.id)
+            !previousIDs.contains($0.id) && !previousLedger.knownResults.contains($0.id) &&
+                $0.task.completionTracking != Self.heldReview
         }
         let newSessions = Set(newItems.map { Self.sessionIdentity($0.task) })
         // A newly inferred ending is a fact about two original observations,
@@ -547,9 +585,36 @@ final class LiveModel: ObservableObject {
               !ledger.reviewed.contains(resultID) else { return }
         ledger.observedPending = (ledger.observedPending ?? []) + [ReviewItem(id: resultID, task: ended, queuedAt: queuedAt)]
     }
+    /// One held result per review episode. The episode starts the first time the
+    /// task is seen in Review or Error without a source identity and ends at the next
+    /// definite other state, so a task that stays in Review is held once, and one
+    /// confirmed while still in Review does not come back until it finishes again.
+    private func holdEnding(_ task: LiveTask, state: LiveState, sessionID: String, at: Double) {
+        if ledger.heldEpisodes?[sessionID] != nil {
+            for index in (ledger.heldPending ?? []).indices where ledger.heldPending![index].task.id == task.id &&
+                ledger.heldPending![index].task.provider == task.provider {
+                ledger.heldPending![index].task.title = task.title
+                ledger.heldPending![index].task.sourceURL = task.sourceURL
+            }
+            return
+        }
+        guard at.isFinite, at > 0 else { return }
+        var episodes = ledger.heldEpisodes ?? [:]
+        episodes[sessionID] = at
+        ledger.heldEpisodes = episodes
+        let key = (state == .error ? Self.heldErrorPrefix : Self.heldResultPrefix) + String(Int64(at))
+        let held = LiveTask(id: task.id, provider: task.provider, title: task.title, state: state,
+            resultKey: key, sourceURL: task.sourceURL, observedAt: task.observedAt, evidence: task.evidence,
+            updatedAt: task.updatedAt, observationSource: nil, availabilityReason: nil, lastObservedState: nil,
+            completionTracking: Self.heldReview)
+        guard let resultID = Self.resultIdentity(held), ledger.knownResults.insert(resultID).inserted,
+              !ledger.reviewed.contains(resultID) else { return }
+        ledger.heldPending = (ledger.heldPending ?? []) + [ReviewItem(id: resultID, task: held, queuedAt: at)]
+    }
     private var storedPending: [ReviewItem] {
-        guard let observed = ledger.observedPending, !observed.isEmpty else { return ledger.pending }
-        return (ledger.pending + observed).enumerated()
+        let extra = (ledger.observedPending ?? []) + (ledger.heldPending ?? [])
+        guard !extra.isEmpty else { return ledger.pending }
+        return (ledger.pending + extra).enumerated()
             .sorted { $0.element.queuedAt != $1.element.queuedAt ? $0.element.queuedAt < $1.element.queuedAt : $0.offset < $1.offset }
             .map(\.element)
     }
@@ -558,6 +623,10 @@ final class LiveModel: ObservableObject {
         if var observed = ledger.observedPending {
             observed.removeAll { ids.contains($0.id) }
             ledger.observedPending = observed.isEmpty ? nil : observed
+        }
+        if var held = ledger.heldPending {
+            held.removeAll { ids.contains($0.id) }
+            ledger.heldPending = held.isEmpty ? nil : held
         }
     }
 
@@ -625,7 +694,10 @@ final class LiveModel: ObservableObject {
     }
     private func rebuildPending() {
         var items = storedPending
-        for task in tasks where [.review, .error].contains(displayState(task)) && Self.resultIdentity(task) == nil {
+        // Normally every such task has a held result (or one already confirmed for
+        // this episode); this row only covers a task that could not be held.
+        for task in tasks where [.review, .error].contains(displayState(task)) && Self.resultIdentity(task) == nil &&
+            ledger.heldEpisodes?[Self.sessionIdentity(task)] == nil {
             items.append(ReviewItem(id: "unconfirmed:" + Self.sessionIdentity(task), task: task,
                                     queuedAt: lastGeneratedAt ?? 0))
         }
@@ -634,7 +706,8 @@ final class LiveModel: ObservableObject {
     }
     private static func equalLedger(_ a: ReviewLedger, _ b: ReviewLedger) -> Bool {
         a.seenSessions == b.seenSessions && a.knownResults == b.knownResults && a.reviewed == b.reviewed && a.pending == b.pending &&
-        a.trackedSessions == b.trackedSessions && a.activeObservations == b.activeObservations && a.observedPending == b.observedPending
+        a.trackedSessions == b.trackedSessions && a.activeObservations == b.activeObservations && a.observedPending == b.observedPending &&
+        a.heldPending == b.heldPending && a.heldEpisodes == b.heldEpisodes
     }
     @discardableResult private func saveLedger() -> Bool {
         guard persist else { return true }
@@ -718,9 +791,11 @@ func runModelSelfChecks() throws {
     reloaded.tick(nowMs: now + 5_001)
     assert(reloaded.count(.running) == 0 && reloaded.isStale)
     reloaded.apply(snapshot([task("codex:sample-a", .review, nil)], at: now + 6_000), nowMs: now + 6_000)
-    assert(reloaded.count(.review) == 1 && !reloaded.canMarkReviewed(reloaded.currentResult!))
-    reloaded.markReviewed(); assert(reloaded.count(.review) == 1)
-    reloaded.disconnected(); assert(reloaded.count(.review) == 0 && reloaded.connectionLabel == "Offline")
+    assert(reloaded.count(.review) == 1 && reloaded.canMarkReviewed(reloaded.currentResult!),
+           "An ending without a source identity is held until it is confirmed")
+    reloaded.disconnected(); assert(reloaded.count(.review) == 1 && reloaded.connectionLabel == "Offline",
+                                    "Disconnecting does not clear a held ending")
+    reloaded.markReviewed(); assert(reloaded.count(.review) == 0)
     assert(LiveModel.validatedSourceURL("https://example.com") == nil)
     assert(LiveModel.validatedSourceURL("codex://threads/sample-a?unexpected=1") == nil)
     assert(LiveModel.validatedSourceURL("claude://code/continue?session=local_demo") != nil)

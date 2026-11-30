@@ -129,16 +129,16 @@ struct GroupReviewCases {
                         m.navigationSuccessCount == 0 && m.currentReviewGroup?.task.provider == "claude" && m.expanded,
                         "Codex completion callback must not change or collapse the Claude panel")
         }
-        try run("mixed confirmed and unconfirmed updates cannot be acknowledged as a complete task") {
+        try run("a source result and a held ending of one task are confirmed together") {
             let m = model("unconfirmed-group")
             m.apply(snapshot([task()]), nowMs: now)
             m.apply(snapshot([task(result: nil)]), nowMs: now)
             let group = m.currentReviewGroup!
-            try require(group.items.count == 2 && !m.canMarkReviewed(group),
-                        "Unknown completion identity must disable whole-group confirmation")
+            try require(group.items.count == 2 && m.canMarkReviewed(group),
+                        "A held ending has its own identity, so the whole task can be confirmed")
             m.markReviewed(group)
-            try require(m.pendingResults.count == 2 && m.count(.review) == 1,
-                        "Disabled task confirmation must not erase either known or unknown update")
+            try require(m.pendingResults.isEmpty && m.count(.review) == 0,
+                        "Task confirmation clears both updates")
         }
         try run("source read and resumed activity do not silently acknowledge a grouped task") {
             let m = model("source-read-group")

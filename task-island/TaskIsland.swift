@@ -611,9 +611,7 @@ struct TaskIslandView: View {
                                     if group.items.count > 1 {
                                         Text("\(group.items.count) updates").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.45))
                                     }
-                                    if group.task.provider == "herdr" {
-                                        Text("Clears when viewed in Herdr").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.45))
-                                    } else if !model.canMarkReviewed(group) {
+                                    if !model.canMarkReviewed(group) {
                                         Text("Unconfirmed result").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.45))
                                     } else if group.task.completionTracking == "observed-change" {
                                         Text("Inferred completion").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.45))
@@ -633,7 +631,7 @@ struct TaskIslandView: View {
                                     .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 5))
                             }.buttonStyle(.plain).disabled(!model.canMarkReviewed(group))
                                 .accessibilityLabel("Mark reviewed: \(group.task.title)")
-                                .help(group.task.provider == "herdr" ? "Clears when viewed in Herdr" : "Mark reviewed")
+                                .help("Mark reviewed")
                         }.padding(.vertical, 8)
                             .contextMenu { Button("Copy task title") { copyTitle(group.task) } }
                         if group.id != model.pendingReviewGroups.last?.id {
