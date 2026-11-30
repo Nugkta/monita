@@ -8,7 +8,7 @@ A macOS menu-bar app that tracks your **Codex**, **Claude Code**, and **Herdr** 
 
 Monita shows a small floating bar with three counts: Running, Input, and Review. Hover to expand it into a task list. On a Mac with a notch, push it up into the menu bar to dock it as an island — Running and Input on the left, Review on the right.
 
-Tasks are colour-coded by source: Codex in blue, Claude in orange, Herdr in green. Each has an Open button that takes you to the task in its native app, and a review queue that tracks which results you've seen.
+Tasks are colour-coded by source: Codex in blue, Claude in orange, Herdr in green. Each has an Open button that takes you to the task in its native app, and a review queue that keeps every finished task until you check it off in Monita.
 
 <details>
 <summary><b>More features</b></summary>
@@ -16,7 +16,8 @@ Tasks are colour-coded by source: Codex in blue, Claude in orange, Herdr in gree
 - Drag the panel anywhere; it stays centred when it opens and closes.
 - Completion and input sounds (togglable).
 - Spring animation that respects Reduce Motion.
-- Herdr tasks are read-only: results clear when you view them in Herdr.
+- Finished tasks stay in Review until you check them off, even after you open them in their own app.
+- Herdr tasks are read-only: Monita never acts on them in Herdr.
 
 </details>
 
@@ -26,7 +27,7 @@ Tasks are colour-coded by source: Codex in blue, Claude in orange, Herdr in gree
 | Source | What Monita sees | Notes |
 | --- | --- | --- |
 | Codex desktop | Task catalog, live states, input requests, completed results | When the desktop observer is unavailable, local turn metadata and a verified writer recover running and published results. Input requests and remote tasks still need the observer. |
-| Claude Code | Local runtime registry; persisted turn and error identities | Remote/SSH tasks may have completion records without live state. |
+| Claude Code | Local runtime registry; the desktop's attachment to SSH tasks; persisted turn and error identities | SSH tasks show Running and finished turns while the desktop app is attached to them; an approval prompt on the SSH host still shows as Running. |
 | Herdr (herdr-core) | Live terminal status across local and remote machines | Read-only. Needs `herdr-core` at `~/.local/bin/herdr-core` (or `MONITA_HERDR_CORE`). A Claude session in a Herdr terminal is listed once, as Herdr. |
 | Claude Remote Control | Running/input/idle observations from the list cache | Not a live feed; endings are inferred from newer idle observations. |
 

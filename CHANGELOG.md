@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Claude Code tasks that run over SSH are now detected. Their process runs on
+  the remote machine, so it never appears in the local runtime registry, and
+  Monita listed them as status unavailable. Monita now reads the desktop app's
+  own attachment to the remote process: Running while a turn is in progress,
+  then Review (or Read once opened) with the turn's own result identity. An
+  approval prompt on the SSH host still shows as Running.
+- Finished tasks stay in Review until you check them off in Monita. A result
+  the source lists without its own identity (every Herdr result, and any
+  source row without a result key) used to leave Review by itself once it was
+  viewed in the source app or the row changed. Monita now holds it, once per
+  ending, until you confirm it with its Reviewed button. Holding it adds no
+  completion sound.
 - Docked island: Running and Input now sit left of the notch and Review alone
   on the right, so the island takes less room among the menu-bar status icons
   (ears 88 points left, 52 right).
@@ -9,10 +21,9 @@
   observer is offline.
 - Herdr as a third source (green). Monita follows coding-agent terminals on this
   Mac and on every machine connected to the local herdr-core: Running, Input,
-  Review and Error follow herdr-core's own status. Monita only reads: a Herdr
-  result stays in Review until it is viewed in Herdr, its Reviewed button is
-  unavailable, and Open brings Herdr to the front (Herdr has no link to a
-  single terminal). A Claude session in a local Herdr terminal is listed once.
+  Review and Error follow herdr-core's own status. Monita only reads: Open
+  brings Herdr to the front (Herdr has no link to a single terminal). A Claude
+  session in a local Herdr terminal is listed once.
 - New app icon: the black island hangs from the top of the pale-yellow tile
   like the notch dock and peeks down with two eyes, one blue and one orange.
   The tile now uses the standard macOS icon size, so it matches its Dock
