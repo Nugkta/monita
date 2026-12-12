@@ -4,6 +4,7 @@ import { HerdrProvider } from '../monitor-probe/source/src/providers/herdr/index
 import type { SessionProvider } from '../monitor-probe/source/src/providers/provider';
 import { BridgeState, parseBridgeOptions } from './bridge-core';
 import { readClaudeCache } from './claude-cache';
+import { CodexRemoteObserver } from './codex-remote';
 
 // Sole UI transport: metadata NDJSON to the native parent's private stdout pipe.
 // No store, summary service, response reader, installer, app navigation or server.
@@ -25,10 +26,12 @@ const desktopRunning = () => {
 };
 const providers: SessionProvider[] = [new CodexProvider(), new ClaudeProvider({ pollMs: 1_000, desktopRunning }), new HerdrProvider()];
 const state = new BridgeState(['codex', 'claude', 'herdr']);
+const remoteCodex = new CodexRemoteObserver();
 let stopping = false;
 let heartbeat: NodeJS.Timeout | undefined;
 let duration: NodeJS.Timeout | undefined;
 let cachePoll: NodeJS.Timeout | undefined;
+let remotePoll: NodeJS.Timeout | undefined;
 let publishQueued = false;
 for (const provider of providers) {
   // Ancestry and final responses are unnecessary for this surface.
@@ -41,6 +44,7 @@ function stop(exitCode = 0) {
   if (heartbeat) clearInterval(heartbeat);
   if (duration) clearTimeout(duration);
   if (cachePoll) clearInterval(cachePoll);
+  if (remotePoll) clearInterval(remotePoll);
   for (const provider of providers) { try { provider.stop(); } catch {} }
   process.exit(exitCode);
 }
@@ -94,6 +98,13 @@ if (!stopping) {
   };
   refreshCache();
   cachePoll = setInterval(refreshCache, 5_000);
+  const refreshRemote = () => {
+    try { state.setCodexRemote(remoteCodex.read()); }
+    catch { state.setCodexRemote([]); }
+    queuePublish();
+  };
+  refreshRemote();
+  remotePoll = setInterval(refreshRemote, 2_000);
   await Promise.all(providers.map(async provider => {
     try {
       await provider.start({

@@ -176,7 +176,8 @@ final class LiveModel: ObservableObject {
     private static func resultIdentity(_ task: LiveTask) -> String? {
         // Cached activity has no source completion/read receipt. The only identity
         // a cached row can carry is one minted here from an observed state change.
-        if task.observationSource == "claude-cache" && task.completionTracking != observedChange { return nil }
+        if task.observationSource == "codex-remote" ||
+            (task.observationSource == "claude-cache" && task.completionTracking != observedChange) { return nil }
         guard let key = task.resultKey, !key.isEmpty else { return nil }
         return scope([task.provider, task.id, key])
     }
@@ -186,7 +187,8 @@ final class LiveModel: ObservableObject {
         (task.sourceURL?.count ?? 0) <= 4096 &&
         ["live", "history", "unavailable"].contains(task.evidence) &&
         task.observedAt.isFinite && task.updatedAt.isFinite && validDestination(task) &&
-        (task.lastObservedState == nil || (task.provider == "claude" && task.observationSource == "claude-cache" && [.running, .input, .idle].contains(task.lastObservedState!))) &&
+        (task.lastObservedState == nil || (task.provider == "claude" && task.observationSource == "claude-cache" && [.running, .input, .idle].contains(task.lastObservedState!)) ||
+            (task.provider == "codex" && task.observationSource == "codex-remote" && task.lastObservedState == .running)) &&
         (task.availabilityReason == nil || ["catalog-only", "source-offline", "runtime-unavailable", "stale-cache", "remote-disconnected", "metadata-only", "turn-record-only"].contains(task.availabilityReason!)) &&
         (task.completionTracking == nil ||
             (task.completionTracking == turnRecord && task.provider == "claude" && task.observationSource == nil) ||
@@ -195,11 +197,21 @@ final class LiveModel: ObservableObject {
             (task.completionTracking == heldReview && task.observationSource == nil && [.review, .error].contains(task.state) &&
                 (task.resultKey?.hasPrefix(task.state == .error ? heldErrorPrefix : heldResultPrefix) ?? false))) &&
         (task.observationSource == nil || (task.observationSource == "claude-cache" && task.provider == "claude" &&
-            [.running, .input, .idle, .error, .unknown].contains(task.state))) &&
+            [.running, .input, .idle, .error, .unknown].contains(task.state)) || validRemoteObservation(task)) &&
         // Herdr's unread marker is its own and it has no link; the only result identity
         // a Herdr task carries is one Monita minted to hold an ending until confirmed.
         (task.provider != "herdr" || (task.sourceURL == nil && task.observationSource == nil &&
             (task.completionTracking == heldReview || (task.resultKey == nil && task.completionTracking == nil))))
+    }
+    private static func validRemoteObservation(_ task: LiveTask) -> Bool {
+        guard task.observationSource == "codex-remote", task.provider == "codex",
+              task.lastObservedState == .running, task.resultKey == nil, task.completionTracking == nil,
+              (task.state == .running && task.evidence == "live") || (task.state == .unknown && task.evidence == "history"),
+              let url = validatedSourceURL(task.sourceURL),
+              let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = c.queryItems?.first?.value else { return false }
+        return host.hasPrefix("remote-control:") && host.count > "remote-control:".count &&
+            c.percentEncodedQuery?.contains("remote-control%3A") == true
     }
     /// Herdr desktop has no link scheme: Open brings the app forward without a URL.
     static func canOpen(_ task: LiveTask) -> Bool {
@@ -304,16 +316,17 @@ final class LiveModel: ObservableObject {
         return Int(min(age / 1_000, Double(Int.max - 1)))
     }
     func cacheObservationExpired(_ task: LiveTask) -> Bool {
-        guard task.observationSource == "claude-cache" else { return false }
+        guard ["claude-cache", "codex-remote"].contains(task.observationSource) else { return false }
         let age = nowMs - task.observedAt
         return task.observedAt <= 0 || !age.isFinite || age < 0 || age > 20_000
     }
     var recentActivity: [LiveTask] {
-        tasks.filter { displayState($0) == .unknown && $0.observationSource == "claude-cache" &&
+        tasks.filter { displayState($0) == .unknown &&
+            ($0.observationSource == "claude-cache" || ($0.observationSource == "codex-remote" && nowMs - $0.observedAt <= 7_200_000)) &&
             ($0.lastObservedState == .running || $0.lastObservedState == .input) && $0.observedAt > 0 && $0.observedAt <= nowMs }
             .sorted { $0.observedAt > $1.observedAt }
     }
-    var claudeStatusDelayed: Bool { !recentActivity.isEmpty }
+    var claudeStatusDelayed: Bool { recentActivity.contains { $0.provider == "claude" } }
     /// Tasks whose last observation said running and has since gone stale. They are
     /// never counted as running; the compact bar shows them as unconfirmed so a task
     /// the source list has not refreshed does not read as "nothing is running". An

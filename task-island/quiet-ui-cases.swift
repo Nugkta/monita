@@ -26,6 +26,13 @@ struct QuietUICases {
             LiveTask(id: id, provider: "codex", title: "Synthetic live task", state: state,
                      resultKey: result, sourceURL: nil, observedAt: now, evidence: "live", updatedAt: now)
         }
+        func remote(observed: Double = now, state: LiveState = .running, evidence: String = "live",
+                    result: String? = nil, provider: String = "codex") -> LiveTask {
+            LiveTask(id: "codex:remote_fixture", provider: provider, title: "Synthetic remote task", state: state,
+                     resultKey: result, sourceURL: "codex://threads/remote_fixture?hostId=remote-control%3Aenv_fixture",
+                     observedAt: observed, evidence: evidence, updatedAt: observed,
+                     observationSource: "codex-remote", lastObservedState: .running)
+        }
         func snapshot(_ tasks: [LiveTask], at: Double = now) -> LiveSnapshot {
             LiveSnapshot(type: "snapshot", version: 1, generatedAt: at,
                          providers: [ProviderState(id: "codex", health: "live"), ProviderState(id: "claude", health: "degraded")],
@@ -34,6 +41,54 @@ struct QuietUICases {
         var passed = 0
         func run(_ name: String, _ body: () throws -> Void) throws {
             try body(); passed += 1; print("PASS: " + name)
+        }
+
+        try run("Codex remote activity expires independently and never creates a completion") {
+            let m = model("codex-remote-expiry")
+            let row = remote()
+            m.apply(snapshot([row]), nowMs: now)
+            try require(m.count(.running) == 1 && m.recentActivity.isEmpty && LiveModel.canOpen(row),
+                        "A validated recent remote observation is running and opens its remote host")
+            m.apply(snapshot([row], at: now + 20_001), nowMs: now + 20_001)
+            try require(m.count(.running) == 0 && m.recentActivity == [row] && m.unconfirmedRunningCount == 1 &&
+                        !m.claudeStatusDelayed && m.observationAgeSeconds(row) == 20,
+                        "A heartbeat cannot renew remote activity or show a Claude delay")
+            try require(m.pendingResults.isEmpty && m.count(.review) == 0 &&
+                        m.diagnostics()["knownCompletionCount"] as? Int == 0,
+                        "Remote expiry cannot create completion or review evidence")
+            m.apply(snapshot([row], at: now + 7_200_001), nowMs: now + 7_200_001)
+            try require(m.recentActivity.isEmpty && m.unconfirmedRunningCount == 0,
+                        "Remote activity older than two hours leaves Awaiting sync")
+        }
+        try run("historical remote activity shares the delayed list without changing Claude behavior") {
+            let m = model("codex-remote-history")
+            let row = remote(observed: now - 60_000, state: .unknown, evidence: "history")
+            m.apply(snapshot([row]), nowMs: now)
+            try require(m.recentActivity == [row] && m.count(.running) == 0 && !m.claudeStatusDelayed,
+                        "Explicit remote history keeps its original age and remains unconfirmed")
+            let claude = cached(observed: now - 30_000)
+            m.apply(snapshot([row, claude]), nowMs: now)
+            try require(m.recentActivity.count == 2 && m.claudeStatusDelayed,
+                        "Both providers can share Awaiting sync and Claude retains its delay indicator")
+        }
+        try run("remote activity rejects wrong destinations, results, tracking and state claims") {
+            var invalid: [LiveTask] = []
+            var row = remote(); row.sourceURL = nil; invalid.append(row)
+            row = remote(); row.sourceURL = "codex://threads/different_task?hostId=remote-control%3Aenv_fixture"; invalid.append(row)
+            row = remote(); row.sourceURL = "codex://threads/remote_fixture?hostId=durable"; invalid.append(row)
+            invalid.append(remote(result: "result:fake-turn"))
+            row = remote(); row.completionTracking = LiveModel.turnRecord; invalid.append(row)
+            row = remote(); row.lastObservedState = nil; invalid.append(row)
+            row = remote(); row.lastObservedState = .input; invalid.append(row)
+            invalid.append(remote(state: .review))
+            invalid.append(remote(evidence: "history"))
+            invalid.append(remote(provider: "claude"))
+            for row in invalid {
+                let m = model("codex-remote-invalid-" + UUID().uuidString)
+                m.apply(snapshot([row]), nowMs: now)
+                try require(m.isStale && m.tasks.isEmpty && m.pendingResults.isEmpty,
+                            "Remote activity requires its exact destination and cannot carry results or input claims")
+            }
         }
 
         try run("stale explicit Claude activity stays visible without becoming live or reviewed") {

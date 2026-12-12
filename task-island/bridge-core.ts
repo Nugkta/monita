@@ -1,5 +1,6 @@
 import type { ProviderId, ProviderHealth, Session } from '../monitor-probe/source/src/shared/types';
 import type { ClaudeCacheSnapshot } from './claude-cache';
+import type { RemoteCodexTask } from './codex-remote';
 import { herdrAddress } from '../monitor-probe/source/src/providers/herdr/projection';
 
 export type BridgeStateName = 'running' | 'input' | 'idle' | 'review' | 'read' | 'error' | 'unknown';
@@ -14,7 +15,7 @@ export interface BridgeTask {
   observedAt: number;
   evidence: 'live' | 'history' | 'unavailable';
   updatedAt: number;
-  observationSource?: 'claude-cache';
+  observationSource?: 'claude-cache' | 'codex-remote';
   lastObservedState?: 'running' | 'input' | 'idle';
   availabilityReason?: 'catalog-only' | 'source-offline' | 'runtime-unavailable' | 'stale-cache' | 'remote-disconnected' | 'metadata-only' | 'turn-record-only';
   /**
@@ -114,12 +115,16 @@ const remoteSuffix = (id: string) => id.replace(/^(?:cse|session)_/, '');
 export class BridgeState {
   private records = new Map<ProviderId, { health: BridgeHealth; sessions: Session[]; tracked: string }>();
   private claudeCache?: ClaudeCacheSnapshot;
+  private codexRemote: RemoteCodexTask[] = [];
   constructor(providerIDs: ProviderId[] = ['codex', 'claude']) {
     for (const id of providerIDs) this.records.set(id, { health: 'connecting', sessions: [], tracked: '' });
   }
   setHealth(id: ProviderId, value: Pick<ProviderHealth, 'state'>) {
     const record = this.records.get(id);
     if (record) record.health = healthNames.has(value.state as BridgeHealth) ? value.state : 'offline';
+  }
+  setCodexRemote(tasks: RemoteCodexTask[]) {
+    this.codexRemote = tasks;
   }
   setSessions(id: ProviderId, sessions: Session[], track: (ids: string[]) => void) {
     const record = this.records.get(id);
@@ -156,6 +161,37 @@ export class BridgeState {
             (herdrPending || inHerdr.has(session.terminalPid))) continue;
         const task = toBridgeTask(session, record.health, now);
         if (task) tasks.push(task);
+      }
+    }
+    const codex = providers.find(provider => provider.id === 'codex');
+    if (codex && this.codexRemote.length) {
+      // A remote catalog row must never enter the local provider's track(ids)
+      // callback. Live IPC is authoritative, and different hosts cannot mix.
+      const existing = new Map(tasks.map((task, index) => [task.id, index]));
+      for (const row of this.codexRemote) {
+        const url = sourceURL('codex', row.id, row.hostId);
+        if (!url || !row.hostId.startsWith('remote-control:') || !row.turnId ||
+            !codexID.test(row.turnId) || row.state === 'unknown') continue;
+        const id = 'codex:' + row.id;
+        const index = existing.get(id);
+        if (index !== undefined && (tasks[index].sourceURL !== url || tasks[index].state !== 'unknown')) continue;
+        const at = boundedTime(row.observedAt, now);
+        if (!at || at > now || now - at > 7_200_000) continue;
+        const finished = row.state === 'finished';
+        const fresh = now - at <= cacheTTL;
+        const task: BridgeTask = {
+          id, provider: 'codex', title: safeTitle(row.title, 'codex'), sourceURL: url,
+          state: finished ? 'review' : fresh ? 'running' : 'unknown',
+          observedAt: at, updatedAt: at, evidence: finished || fresh ? 'live' : 'history',
+          resultKey: finished ? `result:${row.turnId}` : null,
+          ...(!finished ? { observationSource: 'codex-remote' as const, lastObservedState: 'running' as const } : {}),
+          ...(!finished && !fresh ? { availabilityReason: 'stale-cache' as const } : {}),
+        };
+        if (index === undefined) {
+          existing.set(id, tasks.length);
+          tasks.push(task);
+        } else tasks[index] = task;
+        if (codex.health !== 'live' && task.evidence === 'live') codex.health = 'degraded';
       }
     }
     if (this.claudeCache && this.records.has('claude')) {

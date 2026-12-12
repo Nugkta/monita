@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Show recently active Codex Remote Control tasks in Running. Quiet tasks show
+  their last observed activity under Awaiting sync. Only a matching turn ending
+  can add a remote result to Review.
+
 - Local Codex tasks stay visible in Running when the Mac changes time zones
   while Monita is open.
 - Claude Code tasks that run over SSH are now detected. Their process runs on

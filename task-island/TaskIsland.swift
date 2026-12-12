@@ -699,7 +699,7 @@ struct TaskIslandView: View {
                 HStack(spacing: 7) {
                     sourceBadge(task.provider)
                     Image(systemName: reviewed ? "checkmark.circle" : state.symbol).font(.system(size: 8)).foregroundStyle(state.color)
-                    Text(reviewed ? state == .error ? "Error · reviewed" : "Result reviewed" : state == .unknown ? unavailableCaption(task) : task.provider == "claude" && state == .read ? "Opened (inferred)" : state.caption)
+                    Text((task.observationSource == "codex-remote" ? "Remote · " : "") + (reviewed ? state == .error ? "Error · reviewed" : "Result reviewed" : state == .unknown ? unavailableCaption(task) : task.provider == "claude" && state == .read ? "Opened (inferred)" : state.caption))
                         .font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.60))
                 }
             }
@@ -721,7 +721,7 @@ struct TaskIslandView: View {
                 Text(task.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
                 HStack(spacing: 7) {
                     sourceBadge(task.provider)
-                    Text("Last \(task.lastObservedState == .running ? "running" : "input needed") · \(time)")
+                    Text((task.observationSource == "codex-remote" ? "Remote · " : "") + "Last \(task.lastObservedState == .running ? "running" : "input needed") · \(time)")
                         .font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5))
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
