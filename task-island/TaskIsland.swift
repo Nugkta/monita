@@ -629,6 +629,7 @@ struct TaskIslandView: View {
                                 Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
                                     .frame(width: 28, height: 28)
                                     .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 5))
+                                    .contentShape(Rectangle())
                             }.buttonStyle(.plain).disabled(!model.canMarkReviewed(group))
                                 .accessibilityLabel("Mark reviewed: \(group.task.title)")
                                 .help("Mark reviewed")
@@ -638,7 +639,10 @@ struct TaskIslandView: View {
                             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.5)
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Keep the entire checkmark target clear of the overlay scroller, even on hover.
+                .padding(.trailing, 20)
             }.frame(maxHeight: .infinity)
         }
     }
