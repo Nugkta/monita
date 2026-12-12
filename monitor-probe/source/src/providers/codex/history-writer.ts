@@ -3,11 +3,11 @@ import { isAbsolute } from 'node:path';
 import { isAgentProcess } from '../terminal';
 
 interface CommandResult { code: number | string | null; stdout: string; stderr: string }
-export type WriterCommand = (file: string, args: string[]) => Promise<CommandResult>;
-const runCommand: WriterCommand = (file, args) => new Promise(resolve => {
+export type WriterCommand = (file: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CommandResult>;
+const runCommand: WriterCommand = (file, args, env) => new Promise(resolve => {
   execFile(file, args, {
     timeout: 2_000, maxBuffer: 2 * 1024 * 1024,
-    env: { ...process.env, LC_ALL: 'C' },
+    env: { ...process.env, LC_ALL: 'C', ...env },
   }, (error, stdout, stderr) => resolve({ code: error ? error.code ?? null : 0, stdout, stderr }));
 });
 
@@ -40,7 +40,7 @@ export function parseCodexWriterStarts(output: string): Map<number, number> {
   for (const line of output.split('\n')) {
     const match = /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(line);
     if (!match || !isAgentProcess(match[3], 'codex')) continue;
-    const started = Date.parse(match[2]) / 1000;
+    const started = Date.parse(`${match[2]} UTC`) / 1000;
     if (Number.isFinite(started) && started > 0) starts.set(Number(match[1]), started);
   }
   return starts;
@@ -62,7 +62,9 @@ export async function readCodexWriters(paths: string[], run: WriterCommand = run
     const writers = parseCodexWriterFiles(files.stdout, candidates);
     const pids = [...new Set([...writers.values()].flatMap(ids => [...ids]))];
     if (!pids.length) return new Map();
-    const processes = await run('/bin/ps', ['-o', 'pid=,lstart=,comm=', '-p', pids.join(',')]);
+    // lstart omits the time zone. After travel, a long-lived observer and a
+    // freshly launched ps can disagree on local time. Use UTC at both ends.
+    const processes = await run('/bin/ps', ['-o', 'pid=,lstart=,comm=', '-p', pids.join(',')], { TZ: 'UTC' });
     if ((processes.code !== 0 && processes.code !== 1) || processes.stderr.trim()) return new Map();
     const starts = parseCodexWriterStarts(processes.stdout);
     const result = new Map<string, number>();
