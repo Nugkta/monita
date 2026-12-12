@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Local Codex tasks stay visible in Running when the Mac changes time zones
+  while Monita is open.
 - Claude Code tasks that run over SSH are now detected. Their process runs on
   the remote machine, so it never appears in the local runtime registry, and
   Monita listed them as status unavailable. Monita now reads the desktop app's
