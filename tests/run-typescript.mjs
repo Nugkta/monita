@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { globSync, mkdtempSync, rmSync } from 'node:fs';
+import { globSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from '../monitor-probe/runtime/node_modules/esbuild/lib/main.js';
 
 const modules = resolve(import.meta.dirname, '../monitor-probe/runtime/node_modules');
 
-export async function runTests(root, directories) {
+export async function runTests(project, directories) {
+  // esbuild resolves entry paths before applying outbase (e.g. /var → /private/var).
+  const root = realpathSync(project);
   const entries = directories.flatMap(directory => {
     const matches = globSync(directory + '/**/*.test.ts', { cwd: root }).sort();
     if (!matches.length) throw new Error('No TypeScript tests found in ' + join(root, directory));

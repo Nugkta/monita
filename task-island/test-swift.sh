@@ -30,7 +30,7 @@ for file in "$@"; do
 
   if [ "$name" = remote-bridge ]; then
     # Capture separately so a failed generator also fails the suite under /bin/sh.
-    node ../monitor-probe/runtime/node_modules/esbuild/bin/esbuild tests/remote-bridge.ts \
+    ../monitor-probe/runtime/node_modules/.bin/esbuild tests/remote-bridge.ts \
       --bundle --platform=node --target=node22 --format=esm --log-level=warning --outfile="$work/remote.mjs"
     node --no-warnings "$work/remote.mjs" "$work" > "$work/events.ndjson"
     "$work/$name" < "$work/events.ndjson"
