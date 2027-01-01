@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Detect remote Codex work as soon as the desktop app logs an accepted turn.
+  Allow 90 seconds between activity events. If the connection drops, keep the
+  last activity under Awaiting sync and look for it again on restart.
 - Keep the Review checkmarks clear of the scrollbar when the list fills up.
 - Show recently active Codex Remote Control tasks in Running. Quiet tasks show
   their last observed activity under Awaiting sync. Only a matching turn ending

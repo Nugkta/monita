@@ -27,7 +27,7 @@ Tasks are colour-coded by source: Codex in blue, Claude in orange, Herdr in gree
 | Source | What Monita sees | Notes |
 | --- | --- | --- |
 | Codex desktop | Task catalog, live states, input requests, completed results | If the desktop observer is unavailable, local turn metadata and a verified writer recover running and published results. |
-| Codex Remote Control | Recent activity in remote coding tasks visible to the Mac app | After 20 seconds without a fresh event, the task moves to Awaiting sync for up to two hours. Review needs a matching completion event. Some endings and input requests may be missed. |
+| Codex Remote Control | Accepted turn starts and recent activity visible to the Mac app | A failed reconnect or 90 seconds of silence moves the task to Awaiting sync under Running. Last activity stays visible for up to two hours. Review requires a matching turn ID and completion. Some endings and input requests may be missed. |
 | Claude Code | Local runtime registry; the desktop's attachment to SSH tasks; persisted turn and error identities | SSH tasks show Running and finished turns while the desktop app is attached to them; an approval prompt on the SSH host still shows as Running. |
 | Herdr (herdr-core) | Live terminal status across local and remote machines | Read-only. Needs `herdr-core` at `~/.local/bin/herdr-core` (or `MONITA_HERDR_CORE`). A Claude session in a Herdr terminal is listed once, as Herdr. |
 | Claude Remote Control | Running/input/idle observations from the list cache | Not a live feed; endings are inferred from newer idle observations. |

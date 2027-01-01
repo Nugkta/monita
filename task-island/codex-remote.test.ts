@@ -18,6 +18,12 @@ const resume = (ms: number, status: string, turnId = turn) =>
   `${stamp(ms)} info [host-app-server-manager] maybe_resume_success conversationId=${id} latestTurnId=${turnId} latestTurnStatus=${status} markedStreaming=true threadId=${id} vmEvent=thread_resumed`;
 const complete = (ms: number, turnId = turn) =>
   `${stamp(ms)} info [electron-message-handler] [desktop-notifications] received turn-complete conversationId=${id} rendererWindowFocused=false turnId=${turnId}`;
+const disconnected = (ms: number) =>
+  `${stamp(ms)} warning [host-app-server-manager] websocket_reconnect_thread_resume_failed conversationId=${id} errorName=AppServerRequestDeliveryError`;
+const reply = (ms: number, method = 'turn/start', duration = 500) =>
+  `${stamp(ms)} info [AppServerConnection] response_routed broadcastFallback=false conversationId=${id} durationMs=${duration} errorCode=null hadInternalHandler=false hadPending=true method=${method} originWebcontentsId=null queueWaitMs=0 requestId=${method}:33333333-3333-4333-8333-333333333333 targetDestroyed=null`;
+const part = (ms: number) =>
+  `${stamp(ms)} info [host-app-server-manager] Reasoning summary part added payload={"threadId":"${id}","turnId":"${turn}","itemId":"rs_123","summaryIndex":0}`;
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const root = mkdtempSync(join(tmpdir(), 'monita-remote-'));
@@ -55,13 +61,112 @@ test('Remote Control activity survives an offline observer, expires and recovers
   assert.equal(snapshot.tasks[0].sourceURL, `codex://threads/${id}?hostId=remote-control%3Aenv_example`);
   assert.equal(snapshot.tasks[0].observationSource, 'codex-remote');
   assert.ok(!JSON.stringify(snapshot).includes('PRIVATE'));
-  const delayed = bridge.snapshot(now + 20_000).tasks[0];
+  assert.equal(bridge.snapshot(now + 89_000).tasks[0].state, 'running');
+  const delayed = bridge.snapshot(now + 89_001).tasks[0];
   assert.equal(delayed.state, 'unknown');
   assert.equal(delayed.lastObservedState, 'running');
   assert.equal(delayed.observedAt, now - 1000);
   assert.equal(delayed.resultKey, null);
-  assert.equal(poll(now + 25_000, resume(now + 24_000, 'inProgress')).tasks[0].state, 'running');
-  assert.equal(poll(now + 7_225_000).tasks.length, 0);
+  assert.equal(poll(now + 95_000, resume(now + 94_000, 'inProgress')).tasks[0].state, 'running');
+  assert.equal(poll(now + 7_295_000).tasks.length, 0);
+});
+
+test('a successful turn start shows Running immediately and only turn evidence can identify a result', t => {
+  const { poll } = fixture(t);
+  const early = poll(now, reply(now)).tasks[0];
+  assert.equal(early.state, 'running');
+  assert.equal(early.resultKey, null);
+  assert.ok(!JSON.stringify(early).includes('33333333'));
+  assert.equal(poll(now + 10, complete(now + 10)).tasks.length, 0);
+  assert.equal(poll(now + 5000, reply(now + 5000)).tasks[0].state, 'running');
+  const other = '44444444-4444-4444-8444-444444444444';
+  assert.equal(poll(now + 6000, part(now + 6000).replace(turn, other)).tasks[0].observedAt, now + 6000);
+  assert.equal(poll(now + 9000, reply(now + 9000, 'turn/steer')).tasks[0].observedAt, now + 9000);
+  assert.equal(poll(now + 9100, complete(now + 9100, other)).tasks[0].resultKey, 'result:' + other);
+  assert.equal(poll(now + 9200, reply(now + 9200, 'turn/start', 5000)).tasks[0].state, 'review');
+});
+
+test('reads, failed or orphaned RPCs, and requests without acknowledgment do not signal work', t => {
+  const { poll } = fixture(t);
+  const bad = [reply(now, 'thread/read'), reply(now, 'thread/resume'), reply(now, 'thread/turns/list'),
+    reply(now).replace('errorCode=null', 'errorCode=-32000'), reply(now).replace('hadPending=true', 'hadPending=false'),
+    reply(now) + ' errorCode=1', reply(now) + ' free text', reply(now).replace('durationMs=500', 'durationMs=-5'),
+    reply(now).replace('requestId=turn/start', 'requestId=thread/read'), reply(now).replace('response_routed', 'request'),
+    reply(now).replace(id, turn), part(now).replace(turn, 'bad-id'), 'text ' + reply(now), disconnected(now)];
+  assert.equal(poll(now, ...bad).tasks.length, 0);
+  assert.equal(poll(now + 1000, reply(now + 1000, 'turn/steer')).tasks[0].state, 'running');
+  assert.equal(poll(now + 2000, reply(now + 2000, 'turn/interrupt')).tasks.length, 0);
+});
+
+test('an interrupt drops Running but preserves the matching identity for an observed ending', t => {
+  const { poll } = fixture(t);
+  poll(now, activity(now));
+  assert.equal(poll(now + 1000, reply(now + 1000, 'turn/interrupt')).tasks.length, 0);
+  assert.equal(poll(now + 2000, resume(now + 2000, 'interrupted')).tasks[0].resultKey, 'result:' + turn);
+});
+
+test('a matching completion delayed across a disconnect is accepted exactly once', t => {
+  const { poll } = fixture(t);
+  poll(now, activity(now));
+  poll(now + 2000, disconnected(now + 2000));
+  const ending = poll(now + 4000, complete(now + 1000)).tasks[0];
+  assert.equal(ending.state, 'review');
+  assert.equal(ending.resultKey, 'result:' + turn);
+  assert.equal(ending.observedAt, now + 1000);
+  assert.deepEqual(poll(now + 6000, complete(now + 5000)).tasks[0], ending);
+});
+
+test('a start between catalog scans is recovered once a unique remote host is known', t => {
+  const { poll, db } = fixture(t);
+  const added = '44444444-4444-4444-8444-444444444444';
+  poll(now);
+  assert.equal(poll(now + 2000, reply(now + 1000).replace(id, added)).tasks.length, 0);
+  db.prepare("INSERT INTO local_thread_catalog VALUES (?, ?, 'New', 0, 'vscode', 'user')").run(host, added);
+  const task = poll(now + 6000).tasks[0];
+  assert.equal(task.id, 'codex:' + added);
+  assert.equal(task.observedAt, now + 1000);
+  assert.equal(task.state, 'running');
+});
+
+test('a just-created thread can also start on the very first catalog poll', t => {
+  const { poll, db } = fixture(t);
+  db.exec('DELETE FROM local_thread_catalog');
+  assert.equal(poll(now, reply(now - 100)).tasks.length, 0);
+  db.prepare("INSERT INTO local_thread_catalog VALUES (?, ?, 'New', 0, 'vscode', 'user')").run(host, id);
+  assert.equal(poll(now + 6000).tasks[0].state, 'running');
+});
+
+test('a reconnect failure keeps the last activity time, without renewing Running or losing the turn', t => {
+  const { poll } = fixture(t);
+  poll(now, activity(now));
+  const lost = poll(now + 3000, disconnected(now + 3000)).tasks[0];
+  assert.equal(lost.state, 'unknown');
+  assert.equal(lost.evidence, 'history');
+  assert.equal(lost.availabilityReason, 'remote-disconnected');
+  assert.equal(lost.lastObservedState, 'running');
+  assert.equal(lost.observedAt, now);
+  assert.equal(lost.resultKey, null);
+  assert.deepEqual(poll(now + 60_000, disconnected(now + 59_000), reply(now + 60_000, 'thread/read')).tasks[0], lost);
+  assert.deepEqual(poll(now + 61_000, activity(now + 58_000)).tasks[0], lost);
+  assert.equal(poll(now + 70_000, resume(now + 70_000, 'inProgress')).tasks[0].state, 'running');
+  poll(now + 75_000, disconnected(now + 75_000));
+  assert.equal(poll(now + 90_000, complete(now + 90_000)).tasks[0].resultKey, 'result:' + turn);
+});
+
+test('startup after repeated timeouts keeps unresolved activity for at most two hours, archive removes it', t => {
+  const { poll } = fixture(t);
+  const old = now - 600_000;
+  assert.equal(poll(now, disconnected(now - 1), activity(old), disconnected(now - 30_000)).tasks[0].observedAt, old);
+  assert.equal(poll(old + 7_200_001, disconnected(old + 7_200_001)).tasks.length, 0);
+  const later = old + 7_201_000;
+  poll(later, activity(later));
+  assert.equal(poll(later + 1, `${stamp(later + 1)} info [host-app-server-manager] Archive requested conversationId=${id}`).tasks.length, 0);
+});
+
+test('a matching completion wins when both logs have the same millisecond', t => {
+  const { poll } = fixture(t);
+  assert.equal(poll(now, complete(now), activity(now)).tasks[0].state, 'review');
+  assert.equal(poll(now + 1, part(now + 1)).tasks[0].state, 'review');
 });
 
 test('only a matching observed ending queues a result, including out-of-order renderer and main logs', t => {
@@ -83,12 +188,12 @@ test('a terminal turn stays finished after duplicate notifications or a replay f
   assert.equal(poll(now + 90, activity(now + 90).replace(turn, '33333333-3333-4333-8333-333333333333')).tasks[0].state, 'running');
 });
 
-test('streaming flags, local lookalikes, unsupported snapshots and disconnects never invent a running turn', t => {
+test('streaming flags, local lookalikes and unsupported snapshots never invent a running turn', t => {
   const { poll } = fixture(t);
   assert.equal(poll(now, resume(now - 1, 'completed', 'null'), activity(now).replace(id, turn),
     resume(now, 'inProgress', 'null'), activity(now + 9999), 'malformed').tasks.length, 0);
   assert.equal(poll(now + 10, activity(now + 10)).tasks.length, 1);
-  assert.equal(poll(now + 20, `${stamp(now + 20)} warning [host-app-server-manager] websocket_reconnect_thread_resume_failed conversationId=${id} errorName=unknown`).tasks.length, 0);
+  assert.equal(poll(now + 20, disconnected(now + 20)).tasks[0].state, 'unknown');
 });
 
 test('a missing catalog row or colliding host cannot inherit previous remote activity', t => {

@@ -37,6 +37,9 @@ const claudeRemoteID = /^(?:cse|session)_[A-Za-z0-9_-]{1,128}$/;
 const claudeCLI = /^cli_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hostID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const cacheTTL = 20_000;
+// Codex can spend over a minute on one tool between activity events.
+// Keep the same deadline in LiveModel.cacheObservationExpired.
+const remoteCodexTTL = 90_000;
 const resultID = /^(?:result|error):[A-Za-z0-9][A-Za-z0-9_.:-]{0,511}$/;
 const healthNames = new Set<BridgeHealth>(['connecting', 'live', 'degraded', 'offline']);
 
@@ -170,22 +173,25 @@ export class BridgeState {
       const existing = new Map(tasks.map((task, index) => [task.id, index]));
       for (const row of this.codexRemote) {
         const url = sourceURL('codex', row.id, row.hostId);
-        if (!url || !row.hostId.startsWith('remote-control:') || !row.turnId ||
-            !codexID.test(row.turnId) || row.state === 'unknown') continue;
+        // A successful turn/start reply precedes the first identified turn
+        // event. It can show activity, but can never supply a result key.
+        if (!url || !row.hostId.startsWith('remote-control:') || row.state === 'unknown' ||
+            (row.turnId === undefined ? row.state !== 'running' : !codexID.test(row.turnId))) continue;
         const id = 'codex:' + row.id;
         const index = existing.get(id);
         if (index !== undefined && (tasks[index].sourceURL !== url || tasks[index].state !== 'unknown')) continue;
         const at = boundedTime(row.observedAt, now);
         if (!at || at > now || now - at > 7_200_000) continue;
         const finished = row.state === 'finished';
-        const fresh = now - at <= cacheTTL;
+        const fresh = row.disconnectedAt === undefined && now - at <= remoteCodexTTL;
         const task: BridgeTask = {
           id, provider: 'codex', title: safeTitle(row.title, 'codex'), sourceURL: url,
           state: finished ? 'review' : fresh ? 'running' : 'unknown',
           observedAt: at, updatedAt: at, evidence: finished || fresh ? 'live' : 'history',
           resultKey: finished ? `result:${row.turnId}` : null,
           ...(!finished ? { observationSource: 'codex-remote' as const, lastObservedState: 'running' as const } : {}),
-          ...(!finished && !fresh ? { availabilityReason: 'stale-cache' as const } : {}),
+          ...(!finished && !fresh ? { availabilityReason: row.disconnectedAt !== undefined
+            ? 'remote-disconnected' as const : 'stale-cache' as const } : {}),
         };
         if (index === undefined) {
           existing.set(id, tasks.length);
