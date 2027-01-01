@@ -2,12 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 node task-island/build.mjs
-mkdir -p /tmp/task-island-live-module-cache
+mkdir -p task-island/.cache/swift
 app_dir='task-island/Monita.app'
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources/licenses"
 sh task-island/make-icon.sh "$app_dir/Contents/Resources/AppIcon.icns"
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  -module-cache-path /tmp/task-island-live-module-cache \
+  -module-cache-path "$PWD/task-island/.cache/swift" \
   -framework AppKit -framework SwiftUI -framework Combine \
   task-island/TaskIsland.swift task-island/LiveModel.swift task-island/UIFixtures.swift task-island/ReviewCommands.swift task-island/SoundEffects.swift task-island/HoverExpansion.swift task-island/PanelMotion.swift \
   -o "$app_dir/Contents/MacOS/Monita"

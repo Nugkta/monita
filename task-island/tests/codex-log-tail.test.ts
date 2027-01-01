@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CodexLogTail } from './codex-log-tail';
+import { CodexLogTail } from '../codex-log-tail';
 
 const now = Date.UTC(2026, 11, 13, 10);
 function fixture(t: { after: (fn: () => void) => void }) {
@@ -44,6 +44,54 @@ test('startup tail is bounded and drops an arbitrary leading fragment and oversi
   appendFileSync(path, 'tail\nafter\n');
   tail.read(now + 200, line => lines.push(line));
   assert.deepEqual(lines, ['recent', 'after']);
+});
+
+test('cold start recovers activity and completion from busy logs once, across UTF-8 chunk boundaries', t => {
+  const { root, file } = fixture(t);
+  const renderer = file('13', 'renderer'), main = file('13', 'main');
+  const prefix = '\nactivity ';
+  const padding = 'x'.repeat(128 * 1024 - Buffer.byteLength(prefix) - 2);
+  const burst = 'x'.repeat(200_000) + '\n';
+  writeFileSync(renderer, padding + prefix + '🐱\r\n' + burst);
+  writeFileSync(main, 'completion\n' + burst);
+  utimesSync(renderer, new Date(now), new Date(now));
+  utimesSync(main, new Date(now), new Date(now - 1000));
+  const tail = new CodexLogTail(root), lines: string[] = [];
+  tail.read(now, line => lines.push(line));
+  assert.deepEqual(lines, ['activity 🐱', 'completion']);
+  tail.read(now + 100, line => lines.push(line));
+  appendFileSync(renderer, 'outside steady tail\n' + burst + 'latest\n');
+  utimesSync(renderer, new Date(now), new Date(now + 6000));
+  tail.read(now + 6000, line => lines.push(line));
+  assert.deepEqual(lines, ['activity 🐱', 'completion', 'latest']);
+});
+
+test('startup caps each lookback and preserves the latest lines when the shared budget runs out', t => {
+  const { root, file } = fixture(t);
+  for (let i = 0; i < 4; i++) {
+    const path = file('13', 'busy-' + i);
+    writeFileSync(path, 'outside\n' + 'x'.repeat(128) + '\ninside-' + i + '\n');
+    truncateSync(path, 8 * 1024 * 1024);
+    appendFileSync(path, '\nlatest-' + i + '\n');
+    utimesSync(path, new Date(now), new Date(now - i * 1000));
+  }
+  const lines: string[] = [];
+  new CodexLogTail(root).read(now, line => lines.push(line));
+  assert.deepEqual(lines, ['inside-0', 'latest-0', 'inside-1', 'latest-1', 'latest-2', 'latest-3']);
+});
+
+test('older logs and files discovered after startup keep the normal 128 KiB tail', t => {
+  const { root, file } = fixture(t), old = file();
+  const contents = 'outside\n' + 'x'.repeat(200_000) + '\n';
+  writeFileSync(old, contents + 'old\n');
+  utimesSync(old, new Date(now), new Date(now - 7_201_000));
+  const tail = new CodexLogTail(root), lines: string[] = [];
+  tail.read(now, line => lines.push(line));
+  const fresh = file('13', 'fresh');
+  writeFileSync(fresh, contents + 'new\n');
+  utimesSync(fresh, new Date(now), new Date(now + 5000));
+  tail.read(now + 5000, line => lines.push(line));
+  assert.deepEqual(lines, ['old', 'new']);
 });
 
 test('rotation neither replays renamed inode nor inherits the replaced path offset', t => {

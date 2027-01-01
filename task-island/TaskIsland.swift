@@ -725,7 +725,9 @@ struct TaskIslandView: View {
                 Text(task.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
                 HStack(spacing: 7) {
                     sourceBadge(task.provider)
-                    Text((task.observationSource == "codex-remote" ? "Remote · " : "") + "Last \(task.lastObservedState == .running ? "running" : "input needed") · \(time)")
+                    Text((task.observationSource == "codex-remote" ?
+                          (task.availabilityReason == "remote-disconnected" ? "Remote disconnected · " : "Remote · ") : "") +
+                         "Last \(task.lastObservedState == .running ? "running" : "input needed") · \(time)")
                         .font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5))
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)

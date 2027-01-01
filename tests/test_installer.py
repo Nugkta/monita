@@ -14,28 +14,33 @@ APP = ROOT / 'task-island'
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='task-island-installer-test-')
-        self.destination = Path(self.temp.name) / 'new-applications'
-        self.backups = APP / 'backups'
-        self.previous_backups = set(self.backups.glob('*.app'))
-
-    def tearDown(self):
-        # Delete only bundles created by this test; preserve existing backups.
-        for path in set(self.backups.glob('*.app')) - self.previous_backups:
-            shutil.rmtree(path)
-        self.temp.cleanup()
+        temp = tempfile.TemporaryDirectory(prefix='task-island-installer-test-')
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        self.destination = root / 'new-applications'
+        # The installer writes backups and its report beside its own script.
+        self.project = root / 'task-island'
+        self.project.mkdir()
+        self.backups = self.project / 'backups'
+        self.report = self.project / 'install-result.json'
+        for name in ('update-installed.py', 'Info.plist'):
+            shutil.copyfile(APP / name, self.project / name)
+        subprocess.run(['/usr/bin/ditto', APP / 'Monita.app', self.project / 'Monita.app'],
+                       check=True, timeout=60)
 
     def install(self):
         return subprocess.run([
-            sys.executable, str(APP / 'update-installed.py'),
+            sys.executable, str(self.project / 'update-installed.py'),
             '--install-dir', str(self.destination), '--no-launch',
-        ], capture_output=True, text=True, timeout=60)
+        ], cwd=self.project, capture_output=True, text=True, timeout=60)
 
     def test_first_install_and_update_without_launch(self):
         self.assertFalse(self.destination.exists())
         first = self.install()
         self.assertEqual(first.returncode, 0, first.stderr)
         initial = json.loads(first.stdout)
+        self.assertEqual(json.loads(self.report.read_text()), initial)
+        self.assertEqual(initial['applicationPath'], str(self.destination / 'Monita.app'))
         self.assertIsNone(initial['previousVersion'])
         self.assertFalse(initial['launchRequested'])
         self.assertFalse(initial['backupCreated'])
@@ -45,14 +50,20 @@ class InstallerTests(unittest.TestCase):
         icon = (target / 'Contents/Resources' / info['CFBundleIconFile']).read_bytes()
         self.assertEqual(icon[:4], b'icns')
         self.assertEqual(int.from_bytes(icon[4:8], 'big'), len(icon))
+        previous_inode = target.stat().st_ino
         second = self.install()
         self.assertEqual(second.returncode, 0, second.stderr)
         updated = json.loads(second.stdout)
+        self.assertEqual(json.loads(self.report.read_text()), updated)
         self.assertEqual(updated['previousVersion'], initial['version'])
         self.assertTrue(updated['backupCreated'])
         self.assertFalse(updated['launchRequested'])
         self.assertFalse(updated['stateDirectoryTouchedByInstaller'])
         self.assertFalse(updated['replacedTaskIslandApp'])
+        backups = list(self.backups.glob('Monita-*.app'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].stat().st_ino, previous_inode)
+        self.assertEqual(plistlib.loads((backups[0] / 'Contents/Info.plist').read_bytes()), info)
 
     def fake_bundle(self, name, bundle_id, version='0.2.13'):
         contents = self.destination / name / 'Contents'
@@ -63,7 +74,7 @@ class InstallerTests(unittest.TestCase):
         return path
 
     def test_installed_task_island_is_replaced_by_monita(self):
-        self.fake_bundle('Task Island.app', 'local.taskisland.status')
+        original = self.fake_bundle('Task Island.app', 'local.taskisland.status').read_bytes()
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
@@ -72,8 +83,9 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(report['backupCreated'])
         self.assertFalse((self.destination / 'Task Island.app').exists(), 'The old name must not linger beside Monita')
         self.assertTrue((self.destination / 'Monita.app/Contents/Info.plist').exists())
-        created = set(self.backups.glob('*.app')) - self.previous_backups
-        self.assertTrue(any(path.name.startswith('Task Island-0.2.13-') for path in created), created)
+        backups = list(self.backups.glob('Task Island-0.2.13-*.app'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0] / 'Contents/Info.plist').read_bytes(), original)
 
     def test_someone_elses_task_island_is_left_alone(self):
         path = self.fake_bundle('Task Island.app', 'org.example.unrelated', '1.0')
@@ -95,6 +107,8 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('unrelated application', result.stderr)
         self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(self.report.exists())
+        self.assertFalse(self.backups.exists())
 
 
 if __name__ == '__main__':

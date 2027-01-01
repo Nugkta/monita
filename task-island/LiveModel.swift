@@ -318,7 +318,8 @@ final class LiveModel: ObservableObject {
     func cacheObservationExpired(_ task: LiveTask) -> Bool {
         guard ["claude-cache", "codex-remote"].contains(task.observationSource) else { return false }
         let age = nowMs - task.observedAt
-        return task.observedAt <= 0 || !age.isFinite || age < 0 || age > 20_000
+        let limit: Double = task.observationSource == "codex-remote" ? 90_000 : 20_000
+        return task.observedAt <= 0 || !age.isFinite || age < 0 || age > limit
     }
     var recentActivity: [LiveTask] {
         tasks.filter { displayState($0) == .unknown &&
@@ -749,6 +750,8 @@ final class LiveModel: ObservableObject {
          "unknownCount": tasks.filter { displayState($0) == .unknown }.count,
          "knownCompletionCount": ledger.knownResults.count, "reviewedCount": ledger.reviewed.count,
          "recentActivityCount": recentActivity.count, "claudeStatusDelayed": claudeStatusDelayed,
+         "remoteCodexRunningCount": tasks.filter { $0.observationSource == "codex-remote" && displayState($0) == .running }.count,
+         "remoteCodexAwaitingSyncCount": recentActivity.filter { $0.observationSource == "codex-remote" }.count,
          "turnRecordTaskCount": tasks.filter { $0.completionTracking == Self.turnRecord }.count,
          "turnRecordBaselineCount": ledger.trackedSessions?.count ?? 0,
          "inferredPendingCount": ledger.observedPending?.count ?? 0,

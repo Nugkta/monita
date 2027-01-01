@@ -5,6 +5,9 @@ const DISCOVERY_MS = 5_000;
 const FILE_LIMIT = 16;
 const READ_BYTES = 128 * 1024;
 const PARTIAL_BYTES = 64 * 1024;
+const STARTUP_FILE_BYTES = 8 * 1024 * 1024;
+const STARTUP_TOTAL_BYTES = 24 * 1024 * 1024;
+const STARTUP_AGE_MS = 2 * 60 * 60 * 1000;
 interface Cursor {
   identity: string;
   offset: number;
@@ -33,11 +36,29 @@ function names(path: string, pattern: RegExp, limit: number): string[] {
   return result;
 }
 
+function consume(cursor: Cursor, data: Buffer, onLine: (line: string) => void): void {
+  const input = cursor.partial.length ? Buffer.concat([cursor.partial, data]) : data;
+  cursor.partial = Buffer.alloc(0);
+  let start = 0;
+  for (let end = input.indexOf(10); end !== -1; end = input.indexOf(10, start)) {
+    if (!cursor.dropping && end - start <= PARTIAL_BYTES) {
+      const line = input.subarray(start, end).toString('utf8').replace(/\r$/, '');
+      try { onLine(line); } catch { /* A parser failure must not stop other files. */ }
+    }
+    cursor.dropping = false;
+    start = end + 1;
+  }
+  const remainder = input.subarray(start);
+  if (remainder.length > PARTIAL_BYTES) cursor.dropping = true;
+  else if (!cursor.dropping) cursor.partial = Buffer.from(remainder);
+}
+
 /** Bounded, read-only desktop log tail. Callbacks are ephemeral; only an unfinished
  * line (at most 64 KiB) and a 64-byte offset anchor are retained per file.
  * root is the directory containing YYYY/MM/DD, not the Codex home directory.
  */
 export class CodexLogTail {
+  private startup = true;
   private discoveredAt = -Infinity;
   private files: string[] = [];
   private cursors = new Map<string, Cursor>();
@@ -88,6 +109,11 @@ export class CodexLogTail {
   read(now: number, onLine: (line: string) => void): void {
     if (!Number.isFinite(now)) return;
     this.discover(now);
+    // A busy renderer can bury the active turn well before restart. Reserve the
+    // normal tail for every file (including main-process endings), then spend
+    // the one-time lookback on the newest logs first.
+    let extra = this.startup ? STARTUP_TOTAL_BYTES - this.files.length * READ_BYTES : 0;
+    if (this.files.length) this.startup = false;
     for (const path of this.files) {
       let fd: number | undefined;
       try {
@@ -102,8 +128,14 @@ export class CodexLogTail {
           const count = readSync(fd, anchor, 0, anchor.length, cursor.offset - anchor.length);
           reset = count !== anchor.length || !anchor.equals(cursor.anchor);
         }
+        let budget = READ_BYTES;
+        if (!cursor && extra > 0 && stat.mtimeMs >= now - STARTUP_AGE_MS && stat.mtimeMs <= now + DISCOVERY_MS) {
+          const more = Math.min(extra, STARTUP_FILE_BYTES - READ_BYTES, Math.max(0, stat.size - READ_BYTES));
+          budget += more;
+          extra -= more;
+        }
         if (reset || !cursor) {
-          const offset = Math.max(0, stat.size - READ_BYTES);
+          const offset = Math.max(0, stat.size - budget);
           cursor = { identity, offset, partial: Buffer.alloc(0), dropping: offset > 0,
             anchor: Buffer.alloc(0), touched: now };
           this.cursors.set(identity, cursor);
@@ -111,28 +143,18 @@ export class CodexLogTail {
         cursor.touched = now;
         // If a burst exceeds the budget, keep a recent tail rather than build an
         // unbounded backlog. Discard the first fragment at the arbitrary boundary.
-        if (stat.size - cursor.offset > READ_BYTES) {
-          cursor.offset = stat.size - READ_BYTES;
+        if (stat.size - cursor.offset > budget) {
+          cursor.offset = stat.size - budget;
           cursor.partial = Buffer.alloc(0); cursor.dropping = true;
         }
-        const data = Buffer.alloc(Math.min(READ_BYTES, Math.max(0, stat.size - cursor.offset)));
-        const count = data.length ? readSync(fd, data, 0, data.length, cursor.offset) : 0;
-        cursor.offset += count;
-        const input = Buffer.concat([cursor.partial, data.subarray(0, count)]);
-        cursor.partial = Buffer.alloc(0);
-        let start = 0;
-        for (let end = input.indexOf(10); end !== -1; end = input.indexOf(10, start)) {
-          if (!cursor.dropping && end - start <= PARTIAL_BYTES) {
-            const line = input.subarray(start, end).toString('utf8').replace(/\r$/, '');
-            // Offset is advanced before callback so a throwing parser cannot replay.
-            try { onLine(line); } catch { /* A parser failure must not stop other files. */ }
-          }
-          cursor.dropping = false;
-          start = end + 1;
+        const data = Buffer.alloc(Math.min(READ_BYTES, stat.size - cursor.offset));
+        while (cursor.offset < stat.size) {
+          const count = readSync(fd, data, 0, Math.min(data.length, stat.size - cursor.offset), cursor.offset);
+          if (!count) break;
+          // Advance before callbacks so a throwing parser cannot replay bytes.
+          cursor.offset += count;
+          consume(cursor, data.subarray(0, count), onLine);
         }
-        const remainder = input.subarray(start);
-        if (remainder.length > PARTIAL_BYTES) cursor.dropping = true;
-        else if (!cursor.dropping) cursor.partial = Buffer.from(remainder);
         const anchorSize = Math.min(64, cursor.offset);
         cursor.anchor = Buffer.alloc(anchorSize);
         if (anchorSize) {

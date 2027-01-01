@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { serialize } from 'node:v8';
-import { decodeCacheValue, decodePlainV8, decodeSnappy, readClaudeCache, sanitizeCacheSnapshot } from './claude-cache';
+import { decodeCacheValue, decodePlainV8, decodeSnappy, readClaudeCache, sanitizeCacheSnapshot } from '../claude-cache';
 
 const now = 1_800_000_000_000;
 const row = (extra: object = {}) => ({ id: 'session_synthetic', title: 'Synthetic task', session_status: 'active', worker_status: 'running', connection_status: 'connected', ...extra });

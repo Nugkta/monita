@@ -9,5 +9,6 @@ if sh task-island/release.sh --install > "$log" 2>&1; then
   printf '\n%s\n' 'RESULT: installed' | tee -a "$log"
 else
   grep -n 'error:' "$log" | head -n 20
-  printf '\n%s\n' 'RESULT: failed, nothing installed' | tee -a "$log"
+  printf '\n%s\n' 'RESULT: check or installation failed. See task-island/.install-log.txt.' | tee -a "$log"
+  exit 1
 fi

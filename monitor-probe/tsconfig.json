@@ -13,5 +13,5 @@
     "baseUrl": ".",
     "paths": { "immer": ["runtime/node_modules/immer"] }
   },
-  "include": ["source/src/providers/**/*.ts", "source/src/shared/types.ts", "tests/**/*.ts", "source/tests/projection.test.ts", "source/tests/adapter.test.ts", "source/tests/helpers.ts"]
+  "include": ["source/src/**/*.ts", "source/tests/**/*.ts", "tests/**/*.ts"]
 }

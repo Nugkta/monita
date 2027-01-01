@@ -49,9 +49,12 @@ struct QuietUICases {
             m.apply(snapshot([row]), nowMs: now)
             try require(m.count(.running) == 1 && m.recentActivity.isEmpty && LiveModel.canOpen(row),
                         "A validated recent remote observation is running and opens its remote host")
-            m.apply(snapshot([row], at: now + 20_001), nowMs: now + 20_001)
+            m.apply(snapshot([row], at: now + 90_000), nowMs: now + 90_000)
+            try require(m.count(.running) == 1 && m.recentActivity.isEmpty,
+                        "A quiet remote tool call can span more than one Claude cache interval")
+            m.apply(snapshot([row], at: now + 90_001), nowMs: now + 90_001)
             try require(m.count(.running) == 0 && m.recentActivity == [row] && m.unconfirmedRunningCount == 1 &&
-                        !m.claudeStatusDelayed && m.observationAgeSeconds(row) == 20,
+                        !m.claudeStatusDelayed && m.observationAgeSeconds(row) == 90,
                         "A heartbeat cannot renew remote activity or show a Claude delay")
             try require(m.pendingResults.isEmpty && m.count(.review) == 0 &&
                         m.diagnostics()["knownCompletionCount"] as? Int == 0,
@@ -59,6 +62,20 @@ struct QuietUICases {
             m.apply(snapshot([row], at: now + 7_200_001), nowMs: now + 7_200_001)
             try require(m.recentActivity.isEmpty && m.unconfirmedRunningCount == 0,
                         "Remote activity older than two hours leaves Awaiting sync")
+        }
+        try run("disconnected remote tasks stay visible alongside live local work without a completion") {
+            let m = model("codex-remote-disconnected")
+            var row = remote(observed: now - 2000, state: .unknown, evidence: "history")
+            row.availabilityReason = "remote-disconnected"
+            m.apply(snapshot([live("codex:local-fixture"), row]), nowMs: now)
+            try require(m.count(.running) == 1 && m.unconfirmedRunningCount == 1 &&
+                        m.diagnostics()["remoteCodexAwaitingSyncCount"] as? Int == 1 &&
+                        m.recentActivity == [row] && m.pendingResults.isEmpty && LiveModel.canOpen(row),
+                        "A failed reconnect cannot leave a fresh row confirmed or hide the remote link")
+            m.apply(snapshot([live("codex:local-fixture"), remote()]), nowMs: now)
+            try require(m.count(.running) == 2 && m.recentActivity.isEmpty && m.pendingResults.isEmpty &&
+                        m.diagnostics()["remoteCodexRunningCount"] as? Int == 1,
+                        "New remote activity restores Running once")
         }
         try run("historical remote activity shares the delayed list without changing Claude behavior") {
             let m = model("codex-remote-history")
