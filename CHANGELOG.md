@@ -2,14 +2,15 @@
 
 ## Unreleased
 
-- Detect remote Codex work as soon as the desktop app logs an accepted turn.
-  Allow 90 seconds between activity events. If the connection drops, keep the
-  last activity under Awaiting sync and look for it again on restart.
-- Keep the Review checkmarks clear of the scrollbar when the list fills up.
-- Show recently active Codex Remote Control tasks in Running. Quiet tasks show
-  their last observed activity under Awaiting sync. Only a matching turn ending
+- Show remote Codex work as soon as the desktop app logs an accepted turn.
+  After a failed reconnect or more than 90 seconds between events, keep the
+  last activity under Awaiting sync for up to two hours, including across a
+  restart when the log still contains the event. Only a matching turn ending
   can add a remote result to Review.
-
+- Keep the Review checkmarks clear of the scrollbar when the list fills up.
+- Run the full CI checks with `make check`. Installer tests use temporary
+  projects so their backups and reports stay separate from real updates.
+- Rebuild and check the app before `make install` replaces an installed copy.
 - Local Codex tasks stay visible in Running when the Mac changes time zones
   while Monita is open.
 - Claude Code tasks that run over SSH are now detected. Their process runs on
