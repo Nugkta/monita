@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BridgeState, parseBridgeOptions, sourceURL, toBridgeTask } from './bridge-core';
-import type { Session } from '../monitor-probe/source/src/shared/types';
+import { BridgeState, parseBridgeOptions, sourceURL, toBridgeTask } from '../bridge-core';
+import type { Session } from '../../monitor-probe/source/src/shared/types';
 
 function session(overrides: Partial<Session> = {}): Session {
   return { id: 'codex:sample-task', provider: 'codex', externalId: 'sample-task', title: 'Synthetic title',

@@ -17,10 +17,6 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Install pinned dependencies
-        run: npm ci --prefix monitor-probe/runtime --ignore-scripts --no-audit --no-fund
-      - name: Native app checks and build
-        run: sh task-island/release.sh
-      - name: Codex protocol regressions
-        run: node monitor-probe/test.mjs
-      - name: First-install and update packaging
-        run: python3 -m unittest discover -s tests
+        run: make setup
+      - name: Check observers, bridge, native app and installer
+        run: make check

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectHerdr } from '../monitor-probe/source/src/providers/herdr/projection';
+import { projectHerdr } from '../../monitor-probe/source/src/providers/herdr/projection';
 
 // Shaped like a real `herdr-core events --json` snapshot row (synthetic values).
 function term(overrides: Record<string, unknown> = {}) {
@@ -91,9 +91,9 @@ test('malformed input fails closed', () => {
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HerdrProvider } from '../monitor-probe/source/src/providers/herdr/index';
+import { HerdrProvider } from '../../monitor-probe/source/src/providers/herdr/index';
 import { createServer, type Server } from 'node:net';
-import type { ProviderHealth, Session } from '../monitor-probe/source/src/shared/types';
+import type { ProviderHealth, Session } from '../../monitor-probe/source/src/shared/types';
 
 const FAKE = `#!/bin/sh
 D="$(dirname "$0")"
@@ -236,7 +236,7 @@ test('stop leaves no herdr-core processes behind', async () => {
 });
 
 // ---- Bridge ----
-import { BridgeState, toBridgeTask } from './bridge-core';
+import { BridgeState, toBridgeTask } from '../bridge-core';
 
 const herdrSession = (overrides: Partial<Session> = {}) => ({ ...one(term()), ...overrides });
 

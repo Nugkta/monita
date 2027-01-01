@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { CodexRemoteObserver } from './codex-remote';
-import { BridgeState } from './bridge-core';
-import type { Session } from '../monitor-probe/source/src/shared/types';
+import { CodexRemoteObserver } from '../codex-remote';
+import { BridgeState } from '../bridge-core';
+import type { Session } from '../../monitor-probe/source/src/shared/types';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const turn = '22222222-2222-4222-8222-222222222222';

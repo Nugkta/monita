@@ -1,22 +1,11 @@
 #!/bin/sh
-# Check, build and self-check in one go. Run on the Mac. Nothing is installed or
-# launched unless --install is given.
+# Keep the original command-line and Finder entry points on the same checks as CI.
 set -eu
 cd "$(dirname "$0")/.."
-node monitor-probe/runtime/node_modules/typescript/bin/tsc --noEmit -p task-island/tsconfig.json
-node task-island/test.mjs
-sh task-island/test-review-cases.sh
-sh task-island/test-group-review-cases.sh
-sh task-island/test-quiet-ui-cases.sh
-sh task-island/test-attention-events-cases.sh
-sh task-island/test-sound-effects-cases.sh
-sh task-island/test-hover-expansion-cases.sh
-sh task-island/test-panel-motion-cases.sh
-sh task-island/test-herdr-cases.sh
-sh task-island/build.sh
-"task-island/Monita.app/Contents/MacOS/Monita" --self-check
-if [ "${1:-}" = "--install" ]; then
-  python3 task-island/update-installed.py
-else
-  printf '%s\n' 'All checks and the build passed. Nothing was installed; run again with --install to replace the installed app.'
+if [ "$#" -eq 0 ]; then
+  exec make check
+elif [ "$#" -eq 1 ] && [ "$1" = --install ]; then
+  exec make install
 fi
+echo "Usage: sh task-island/release.sh [--install]" >&2
+exit 2

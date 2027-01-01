@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ClaudeProvider } from '../monitor-probe/source/src/providers/claude/index';
-import { readDesktopRecords, readLiveProcesses, validSessionId } from '../monitor-probe/source/src/providers/claude/catalog';
-import { sessionFromRecord } from '../monitor-probe/source/src/providers/claude/projection';
-import { toBridgeTask } from './bridge-core';
-import type { Session, ProviderHealth } from '../monitor-probe/source/src/shared/types';
+import { ClaudeProvider } from '../../monitor-probe/source/src/providers/claude/index';
+import { readDesktopRecords, readLiveProcesses, validSessionId } from '../../monitor-probe/source/src/providers/claude/catalog';
+import { sessionFromRecord } from '../../monitor-probe/source/src/providers/claude/projection';
+import { toBridgeTask } from '../bridge-core';
+import type { Session, ProviderHealth } from '../../monitor-probe/source/src/shared/types';
 
 const A = 'local_aaaaaaaa-0000-4000-8000-000000000001';
 const B = 'local_bbbbbbbb-0000-4000-8000-000000000002';

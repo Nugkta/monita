@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CodexLogTail } from './codex-log-tail';
+import { CodexLogTail } from '../codex-log-tail';
 
 const now = Date.UTC(2026, 11, 13, 10);
 function fixture(t: { after: (fn: () => void) => void }) {

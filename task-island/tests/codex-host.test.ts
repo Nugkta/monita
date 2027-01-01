@@ -4,9 +4,9 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer, type Socket } from 'node:net';
-import { CodexProvider } from '../monitor-probe/source/src/providers/codex';
-import { FrameDecoder, encodeFrame } from '../monitor-probe/source/src/providers/codex/transport';
-import type { Session } from '../monitor-probe/source/src/shared/types';
+import { CodexProvider } from '../../monitor-probe/source/src/providers/codex';
+import { FrameDecoder, encodeFrame } from '../../monitor-probe/source/src/providers/codex/transport';
+import type { Session } from '../../monitor-probe/source/src/shared/types';
 
 async function observer(t: any) {
   const home = mkdtempSync('/tmp/codex-host-test-');
